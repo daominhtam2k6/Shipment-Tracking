@@ -1,5 +1,6 @@
 using Tracking.Api;
 using Tracking.Contracts;
+using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -9,7 +10,11 @@ builder.Services.ConfigureHttpJsonOptions(o =>
         o.SerializerOptions.Converters.Add(converter);
 });
 
-builder.Services.AddSingleton<IShipmentRepository, InMemoryShipmentRepository>();
+var connectionString = builder.Configuration.GetConnectionString("Tracking")
+    ?? throw new InvalidOperationException("Thiếu cấu hình ConnectionStrings:Tracking.");
+
+builder.Services.AddDbContext<ShipmentDb>(o => o.UseNpgsql(connectionString));
+builder.Services.AddScoped<IShipmentRepository, EfShipmentRepository>();
 
 var notificationUrl = builder.Configuration["NOTIFICATION_API_URL"] ?? "http://localhost:5200";
 builder.Services.AddHttpClient<NotificationClient>(c =>
@@ -19,6 +24,8 @@ builder.Services.AddHttpClient<NotificationClient>(c =>
 });
 
 var app = builder.Build();
+
+await MigrateWithRetryAsync(app);
 
 app.MapGet("/health", () => Results.Ok(new
 {
@@ -107,3 +114,24 @@ app.Run();
 static IResult NotFound() => Results.NotFound(new ApiError(
     ApiError.ShipmentNotFound,
     "Khong tim thay buu gui voi ma da cho."));
+
+// Tracking.Api có thể khởi động trước khi PostgreSQL sẵn sàng: thử lại thay vì sập ngay
+static async Task MigrateWithRetryAsync(WebApplication app)
+{
+    for (var attempt = 1; attempt <= 10; attempt++)
+    {
+        try
+        {
+            using var scope = app.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<ShipmentDb>();
+            await db.Database.MigrateAsync();
+            return;
+        }
+        catch (Exception ex) when (attempt < 10)
+        {
+            app.Logger.LogWarning("Chưa kết nối được cơ sở dữ liệu (lần {Attempt}/10): {Message}",
+                attempt, ex.Message);
+            await Task.Delay(TimeSpan.FromSeconds(2));
+        }
+    }
+}
