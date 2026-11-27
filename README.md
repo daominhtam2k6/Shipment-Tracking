@@ -2,13 +2,14 @@
 
 Học phần Phát triển ứng dụng phân tán. Hệ thống quản lý và theo dõi hành trình bưu gửi qua nhiều điểm xử lý.
 
-> **Trạng thái: tuần 2.** Có REST API (dữ liệu trong bộ nhớ), Notification.Api đẩy thông báo thời gian thực bằng SignalR, máy khách Operator và Customer. Cơ sở dữ liệu, RabbitMQ, Docker được bổ sung ở các tuần sau.
+> **Trạng thái: tuần 3.** REST API lưu dữ liệu bền vững bằng PostgreSQL (EF Core), Notification.Api đẩy thông báo bằng SignalR, hai máy khách Operator và Customer. RabbitMQ, Docker Compose được bổ sung ở các tuần sau.
 
 ## Kiến trúc hiện tại
 
 ```mermaid
 flowchart LR
     Op["Operator.Client"] -- "REST" --> Api["Tracking.Api :5100"]
+    Api -- "EF Core / TCP 5432" --> Db[("PostgreSQL<br/>tracking_db")]
     Api -- "REST nội bộ (tạm thời)" --> Noti["Notification.Api :5200"]
     Noti -- "SignalR, nhóm shipment:{mã}" --> Cus["Customer.Client"]
     Cus -- "REST: trạng thái, lịch sử" --> Api
@@ -32,10 +33,39 @@ Các tiến trình chỉ chia sẻ `Tracking.Contracts`, không tham chiếu cod
 - Thông báo chỉ là tiện ích; dữ liệu đúng luôn nằm ở Tracking.Api. Khi kết nối lại, Customer vào nhóm lại và gọi REST để bù sự kiện bị lỡ, bỏ qua bản trùng theo `EventId`.
 - Nếu Notification.Api tắt, việc cập nhật trạng thái vẫn thành công (Tracking.Api chỉ ghi log). Thông báo trong lúc đó bị mất; tuần 5 thay đường gọi nội bộ bằng RabbitMQ để khắc phục.
 
+## Cơ sở dữ liệu
+
+Chỉ Tracking.Api truy cập PostgreSQL; các tiến trình khác lấy dữ liệu qua API.
+
+| Bảng | Nội dung |
+|---|---|
+| `shipments` | Bưu gửi, khóa chính là mã theo dõi; trạng thái lưu dạng chữ |
+| `shipment_events` | Lịch sử sự kiện, khóa ngoại về `shipments`, chỉ mục `(TrackingCode, OccurredAt)` |
+
+Cập nhật đồng thời dùng khóa lạc quan (cột hệ thống `xmin`), xem `docs/adr-002-optimistic-concurrency.md`. Lý do chọn REST xem `docs/adr-001-rest-vs-graphql.md`.
+
+### Chạy PostgreSQL và cấu hình
+
+```powershell
+docker run --name tracking-db -e POSTGRES_PASSWORD=dev -p 5432:5432 -v tracking-pgdata:/var/lib/postgresql/data -d postgres:16
+
+dotnet user-secrets init --project src/Tracking.Api
+dotnet user-secrets set "ConnectionStrings:Tracking" "Host=localhost;Port=5432;Database=tracking_db;Username=postgres;Password=dev" --project src/Tracking.Api
+```
+
+Chuỗi kết nối cũng đọc được từ biến môi trường `ConnectionStrings__Tracking` (xem `.env.example`). Khi khởi động, Tracking.Api tự tạo database và áp dụng migration (thử lại tối đa 10 lần nếu PostgreSQL chưa sẵn sàng).
+
+Xem dữ liệu bằng PowerShell:
+
+```powershell
+docker exec -it tracking-db psql -U postgres -d tracking_db -c "select * from shipments;"
+```
+
 ## Yêu cầu
 
 - .NET SDK 10
 - Visual Studio Code (khuyến nghị cài thêm C# Dev Kit, REST Client)
+- Docker Desktop (chạy PostgreSQL)
 
 ## Chạy hệ thống
 
