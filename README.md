@@ -122,3 +122,16 @@ Mã theo dõi có dạng `VN` + `yyMMdd` (ngày UTC) + 6 ký tự (không có I,
 | Delivered | (trạng thái cuối) | | | |
 
 `Created` chỉ được sinh ra khi tạo bưu gửi, không gửi được qua sự kiện.
+
+## Hợp đồng sự kiện
+
+Mỗi lần tạo bưu gửi hoặc đổi trạng thái, Tracking.Api phát `ShipmentStatusChangedEvent` qua `IEventPublisher` (hiện gọi HTTP sang Notification.Api, tuần 5 chuyển sang RabbitMQ).
+
+| Trường | Ý nghĩa |
+|---|---|
+| `EventId` | Trùng `EventId` của dòng trong `shipment_events` |
+| `Version` | Phiên bản cấu trúc sự kiện (`1.0`) |
+| `TrackingCode`, `PreviousStatus`, `NewStatus`, `Location`, `OccurredAt` | Nội dung thay đổi (`PreviousStatus` rỗng khi tạo bưu gửi) |
+| `ReceiverName` | Tên người nhận cho dịch vụ thông báo |
+
+Exchange `tracking.events`, khóa định tuyến `shipment.created`, `shipment.in-transit`, `shipment.at-hub`, `shipment.delivered`, `shipment.failed`.

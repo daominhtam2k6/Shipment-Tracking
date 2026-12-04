@@ -1,23 +1,30 @@
+using System.Diagnostics;
+using Microsoft.EntityFrameworkCore;
 using Tracking.Api;
 using Tracking.Contracts;
-using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Dùng chung converter với client (JsonDefaults là nguồn chung)
 builder.Services.ConfigureHttpJsonOptions(o =>
 {
     foreach (var converter in JsonDefaults.Options.Converters)
         o.SerializerOptions.Converters.Add(converter);
 });
 
-var connectionString = builder.Configuration.GetConnectionString("Tracking")
-    ?? throw new InvalidOperationException("Thiếu cấu hình ConnectionStrings:Tracking.");
+// Chuỗi kết nối chỉ được đọc khi DbContext thực sự được tạo (nên test không cần cơ sở dữ liệu)
+builder.Services.AddDbContext<ShipmentDb>((sp, options) =>
+{
+    var connectionString = sp.GetRequiredService<IConfiguration>().GetConnectionString("Tracking")
+        ?? throw new InvalidOperationException("Thiếu cấu hình ConnectionStrings:Tracking.");
+    options.UseNpgsql(connectionString);
+});
 
-builder.Services.AddDbContext<ShipmentDb>(o => o.UseNpgsql(connectionString));
 builder.Services.AddScoped<IShipmentRepository, EfShipmentRepository>();
+builder.Services.AddScoped<ShipmentService>();
 
 var notificationUrl = builder.Configuration["NOTIFICATION_API_URL"] ?? "http://localhost:5200";
-builder.Services.AddHttpClient<NotificationClient>(c =>
+builder.Services.AddHttpClient<IEventPublisher, NotificationClient>(c =>
 {
     c.BaseAddress = new Uri(notificationUrl);
     c.Timeout = TimeSpan.FromSeconds(2);
@@ -25,7 +32,23 @@ builder.Services.AddHttpClient<NotificationClient>(c =>
 
 var app = builder.Build();
 
-await MigrateWithRetryAsync(app);
+// Môi trường Testing không có PostgreSQL thật nên bỏ qua bước migration
+if (!app.Environment.IsEnvironment("Testing"))
+    await MigrateWithRetryAsync(app);
+
+// Mỗi request một dòng nhật ký: phương thức, đường dẫn, mã trạng thái, thời gian xử lý
+app.Use(async (context, next) =>
+{
+    var stopwatch = Stopwatch.StartNew();
+    await next();
+    stopwatch.Stop();
+
+    app.Logger.LogInformation("HTTP {Method} {Path} -> {StatusCode} in {ElapsedMs} ms",
+        context.Request.Method,
+        context.Request.Path,
+        context.Response.StatusCode,
+        stopwatch.ElapsedMilliseconds);
+});
 
 app.MapGet("/health", () => Results.Ok(new
 {
@@ -35,85 +58,42 @@ app.MapGet("/health", () => Results.Ok(new
 
 var shipments = app.MapGroup("/shipments");
 
-shipments.MapPost("/", async (CreateShipmentRequest request, IShipmentRepository repo) =>
+shipments.MapPost("/", async (CreateShipmentRequest request, ShipmentService service) =>
 {
-    string?[] required =
-        [request.SenderName, request.SenderAddress, request.ReceiverName, request.ReceiverAddress];
-
-    if (required.Any(string.IsNullOrWhiteSpace))
-        return Results.BadRequest(new ApiError(
-            ApiError.InvalidShipment,
-            "Thieu ten hoac dia chi cua nguoi gui/nguoi nhan."));
-
-    var created = await repo.CreateAsync(request);
-    return Results.Created($"/shipments/{created.TrackingCode}", created);
+    var result = await service.CreateAsync(request);
+    return ToHttp(result, s => Results.Created($"/shipments/{s.TrackingCode}", s));
 });
 
-shipments.MapGet("/{trackingCode}", async (string trackingCode, IShipmentRepository repo) =>
+shipments.MapGet("/{trackingCode}", async (string trackingCode, ShipmentService service) =>
 {
-    if (!TrackingCodeGenerator.TryNormalize(trackingCode, out var code))
-        return NotFound();
-
-    var shipment = await repo.GetAsync(code);
-    return shipment is null ? NotFound() : Results.Ok(shipment);
+    var result = await service.GetAsync(trackingCode);
+    return ToHttp(result, s => Results.Ok(s));
 });
 
 shipments.MapPost("/{trackingCode}/events", async (
-    string trackingCode, AddShipmentEventRequest request,
-    IShipmentRepository repo, NotificationClient notifier) =>
+    string trackingCode, AddShipmentEventRequest request, ShipmentService service) =>
 {
-    if (!TrackingCodeGenerator.TryNormalize(trackingCode, out var code))
-        return NotFound();
-
-    if (string.IsNullOrWhiteSpace(request.Location)
-        || !Enum.IsDefined(request.Status)
-        || request.Status == ShipmentStatus.Created)
-        return Results.BadRequest(new ApiError(
-            ApiError.InvalidEvent,
-            "Thieu vi tri, hoac trang thai khong hop le (khong duoc gui Created)."));
-
-    var result = await repo.AddEventAsync(code, request);
-
-    if (result.Outcome == AddEventOutcome.Success)
-    {
-        var e = result.Event!;
-
-        var notification = new ShipmentNotification(
-            e.EventId,
-            e.TrackingCode,
-            e.Status,
-            e.Location,
-            e.OccurredAt
-        );
-        await notifier.NotifyAsync(notification);
-
-        return Results.Created($"/shipments/{code}/history", e);
-    }
-
-    return result.Outcome switch
-    {
-        AddEventOutcome.NotFound => NotFound(),
-        AddEventOutcome.InvalidTransition => Results.Conflict(new ApiError(
-            ApiError.InvalidTransition,
-            "Khong the chuyen sang trang thai nay tu trang thai hien tai.")),
-        _ => Results.StatusCode(StatusCodes.Status500InternalServerError)
-    };
+    var result = await service.AddEventAsync(trackingCode, request);
+    return ToHttp(result, e => Results.Created($"/shipments/{e.TrackingCode}/history", e));
 });
 
-shipments.MapGet("/{trackingCode}/history", async (string trackingCode, IShipmentRepository repo) =>
+shipments.MapGet("/{trackingCode}/history", async (string trackingCode, ShipmentService service) =>
 {
-    if (!TrackingCodeGenerator.TryNormalize(trackingCode, out var code))
-        return NotFound();
-
-    var history = await repo.GetHistoryAsync(code);
-    return history is null ? NotFound() : Results.Ok(history);
+    var result = await service.GetHistoryAsync(trackingCode);
+    return ToHttp(result, h => Results.Ok(h));
 });
 
 app.Run();
 
-static IResult NotFound() => Results.NotFound(new ApiError(
-    ApiError.ShipmentNotFound,
-    "Khong tim thay buu gui voi ma da cho."));
+// Endpoint chỉ biết HTTP: đổi từng loại kết quả của service thành mã trạng thái tương ứng
+static IResult ToHttp<T>(ServiceResult<T> result, Func<T, IResult> onSuccess) => result.Kind switch
+{
+    ResultKind.Success => onSuccess(result.Value!),
+    ResultKind.Invalid => Results.BadRequest(new ApiError(result.ErrorCode!, result.Message!)),
+    ResultKind.NotFound => Results.NotFound(new ApiError(result.ErrorCode!, result.Message!)),
+    ResultKind.InvalidTransition => Results.Conflict(new ApiError(result.ErrorCode!, result.Message!)),
+    _ => Results.StatusCode(StatusCodes.Status500InternalServerError)
+};
 
 // Tracking.Api có thể khởi động trước khi PostgreSQL sẵn sàng: thử lại thay vì sập ngay
 static async Task MigrateWithRetryAsync(WebApplication app)
@@ -135,3 +115,6 @@ static async Task MigrateWithRetryAsync(WebApplication app)
         }
     }
 }
+
+// Cho phép dự án test khởi động ứng dụng bằng WebApplicationFactory<Program>
+public partial class Program { }
