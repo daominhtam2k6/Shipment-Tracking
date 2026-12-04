@@ -232,10 +232,14 @@ public class ShipmentApiTests(TrackingApiFactory factory) : IClassFixture<Tracki
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var history = await response.Content.ReadFromJsonAsync<List<ShipmentEventResponse>>(JsonDefaults.Options);
 
+        var events = history!;
+
         Assert.Equal(
             [ShipmentStatus.Created, ShipmentStatus.InTransit, ShipmentStatus.AtHub],
-            history!.Select(e => e.Status).ToArray());
-        Assert.Equal(history.OrderBy(e => e.OccurredAt).Select(e => e.EventId), history.Select(e => e.EventId));
+            events.Select(e => e.Status).ToArray());
+        Assert.Equal(
+            events.OrderBy(e => e.OccurredAt).Select(e => e.EventId),
+            events.Select(e => e.EventId));
     }
 
     [Fact]
