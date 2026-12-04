@@ -1,128 +1,35 @@
-using Tracking.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Tracking.Contracts;
 
 namespace Tracking.Api;
 
 public enum AddEventOutcome { Success, NotFound, InvalidTransition }
 
-public sealed record AddEventResult(AddEventOutcome Outcome, ShipmentEventResponse? Event = null);
+// Repository trả về đúng những gì nó đã ghi: service không tự bịa mã sự kiện hay đoán trạng thái trước
+public sealed record CreateShipmentResult(
+    ShipmentResponse Shipment,
+    ShipmentEventResponse FirstEvent);
+
+public sealed record AddEventResult(
+    AddEventOutcome Outcome,
+    ShipmentEventResponse? Event = null,
+    ShipmentStatus? PreviousStatus = null,
+    string? ReceiverName = null);
 
 public interface IShipmentRepository
 {
-    Task<ShipmentResponse> CreateAsync(CreateShipmentRequest request);
+    Task<CreateShipmentResult> CreateAsync(CreateShipmentRequest request);
     Task<ShipmentResponse?> GetAsync(string trackingCode);
     Task<AddEventResult> AddEventAsync(string trackingCode, AddShipmentEventRequest request);
     Task<IReadOnlyList<ShipmentEventResponse>?> GetHistoryAsync(string trackingCode);
-}
-
-public sealed class InMemoryShipmentRepository : IShipmentRepository
-{
-    private sealed class Entry(ShipmentResponse shipment)
-    {
-        public ShipmentResponse Shipment { get; set; } = shipment;
-        public List<ShipmentEventResponse> Events { get; } = [];
-    }
-
-    private readonly Dictionary<string, Entry> _items = new();
-    private readonly object _lock = new();
-
-    public Task<ShipmentResponse> CreateAsync(CreateShipmentRequest request)
-    {
-        lock (_lock)
-        {
-            var now = DateTimeOffset.UtcNow;
-
-            string trackingCode;
-            do
-            {
-                trackingCode = TrackingCodeGenerator.Generate(now);
-            } while (_items.ContainsKey(trackingCode));
-
-            var location = !string.IsNullOrWhiteSpace(request.InitialLocation)
-                ? request.InitialLocation.Trim()
-                : "Chưa xác định";
-
-            var shipment = new ShipmentResponse(
-                TrackingCode: trackingCode,
-                SenderName: request.SenderName.Trim(),
-                SenderAddress: request.SenderAddress.Trim(),
-                ReceiverName: request.ReceiverName.Trim(),
-                ReceiverAddress: request.ReceiverAddress.Trim(),
-                Status: ShipmentStatus.Created,
-                CurrentLocation: location,
-                CreatedAt: now);
-
-            var entry = new Entry(shipment);
-            entry.Events.Add(new ShipmentEventResponse(
-                EventId: Guid.NewGuid(),
-                TrackingCode: trackingCode,
-                Status: ShipmentStatus.Created,
-                Location: location,
-                Note: null,
-                OccurredAt: now));
-
-            _items[trackingCode] = entry;
-
-            return Task.FromResult(shipment);
-        }
-    }
-
-    public Task<ShipmentResponse?> GetAsync(string trackingCode)
-    {
-        lock (_lock)
-        {
-            return Task.FromResult<ShipmentResponse?>(
-                _items.TryGetValue(trackingCode, out var entry) ? entry.Shipment : null);
-        }
-    }
-
-    public Task<AddEventResult> AddEventAsync(string trackingCode, AddShipmentEventRequest request)
-    {
-        lock (_lock)
-        {
-            if (!_items.TryGetValue(trackingCode, out var entry))
-                return Task.FromResult(new AddEventResult(AddEventOutcome.NotFound));
-
-            if (!ShipmentStateMachine.CanMove(entry.Shipment.Status, request.Status))
-                return Task.FromResult(new AddEventResult(AddEventOutcome.InvalidTransition));
-
-            var location = request.Location.Trim();
-
-            var shipmentEvent = new ShipmentEventResponse(
-                EventId: Guid.NewGuid(),
-                TrackingCode: trackingCode,
-                Status: request.Status,
-                Location: location,
-                Note: request.Note?.Trim(),
-                OccurredAt: DateTimeOffset.UtcNow);
-
-            entry.Events.Add(shipmentEvent);
-            entry.Shipment = entry.Shipment with
-            {
-                Status = request.Status,
-                CurrentLocation = location
-            };
-
-            return Task.FromResult(new AddEventResult(AddEventOutcome.Success, shipmentEvent));
-        }
-    }
-
-    public Task<IReadOnlyList<ShipmentEventResponse>?> GetHistoryAsync(string trackingCode)
-    {
-        lock (_lock)
-        {
-            return Task.FromResult<IReadOnlyList<ShipmentEventResponse>?>(
-                _items.TryGetValue(trackingCode, out var entry) ? entry.Events.ToList() : null);
-        }
-    }
 }
 
 public sealed class EfShipmentRepository(ShipmentDb db) : IShipmentRepository
 {
     private const int MaxAttempts = 3;
 
-    public async Task<ShipmentResponse> CreateAsync(CreateShipmentRequest request)
+    public async Task<CreateShipmentResult> CreateAsync(CreateShipmentRequest request)
     {
         var now = DateTimeOffset.UtcNow;
         var location = !string.IsNullOrWhiteSpace(request.InitialLocation)
@@ -161,7 +68,7 @@ public sealed class EfShipmentRepository(ShipmentDb db) : IShipmentRepository
             try
             {
                 await db.SaveChangesAsync();
-                return ToResponse(shipment);
+                return new CreateShipmentResult(ToResponse(shipment), ToResponse(firstEvent));
             }
             catch (DbUpdateException ex) when (IsUniqueViolation(ex) && attempt < MaxAttempts)
             {
@@ -189,8 +96,11 @@ public sealed class EfShipmentRepository(ShipmentDb db) : IShipmentRepository
             if (shipment is null)
                 return new AddEventResult(AddEventOutcome.NotFound);
 
-            if (!ShipmentStateMachine.CanMove(shipment.Status, request.Status))
-                return new AddEventResult(AddEventOutcome.InvalidTransition);
+            var previousStatus = shipment.Status;
+            if (!ShipmentStateMachine.CanMove(previousStatus, request.Status))
+                return new AddEventResult(AddEventOutcome.InvalidTransition, PreviousStatus: previousStatus);
+
+            var receiverName = shipment.ReceiverName;
 
             var newEvent = new ShipmentEventEntity
             {
@@ -202,14 +112,6 @@ public sealed class EfShipmentRepository(ShipmentDb db) : IShipmentRepository
                 OccurredAt = DateTimeOffset.UtcNow
             };
 
-            // TODO 2: ghi sự kiện và cập nhật trạng thái trong MỘT lần lưu, thử lại khi có người ghi trước:
-            //     shipment.Status = request.Status;
-            //     shipment.CurrentLocation = location;
-            //     db.Events.Add(newEvent);
-            //     try { await db.SaveChangesAsync(); return new AddEventResult(AddEventOutcome.Success, ToResponse(newEvent)); }
-            //     catch (DbUpdateConcurrencyException) { db.ChangeTracker.Clear(); }
-            //   Khi bị xung đột, vòng lặp ĐỌC LẠI từ đầu: lần này máy trạng thái thấy trạng thái mới
-            //   (nên có thể trả InvalidTransition = 409 đúng nghĩa).
             shipment.Status = request.Status;
             shipment.CurrentLocation = location;
             db.Events.Add(newEvent);
@@ -217,11 +119,11 @@ public sealed class EfShipmentRepository(ShipmentDb db) : IShipmentRepository
             try
             {
                 await db.SaveChangesAsync();
-                return new AddEventResult(AddEventOutcome.Success, ToResponse(newEvent));
+                return new AddEventResult(AddEventOutcome.Success, ToResponse(newEvent), previousStatus, receiverName);
             }
             catch (DbUpdateConcurrencyException)
             {
-                db.ChangeTracker.Clear();
+                db.ChangeTracker.Clear(); // có người ghi trước: đọc lại ở vòng sau
             }
         }
 
