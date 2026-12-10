@@ -23,12 +23,7 @@ builder.Services.AddDbContext<ShipmentDb>((sp, options) =>
 builder.Services.AddScoped<IShipmentRepository, EfShipmentRepository>();
 builder.Services.AddScoped<ShipmentService>();
 
-var notificationUrl = builder.Configuration["NOTIFICATION_API_URL"] ?? "http://localhost:5200";
-builder.Services.AddHttpClient<IEventPublisher, NotificationClient>(c =>
-{
-    c.BaseAddress = new Uri(notificationUrl);
-    c.Timeout = TimeSpan.FromSeconds(2);
-});
+builder.Services.AddSingleton<IEventPublisher, RabbitMqEventPublisher>();
 
 var app = builder.Build();
 
