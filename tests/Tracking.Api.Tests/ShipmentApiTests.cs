@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -266,5 +267,29 @@ public class EventContractTests
     public void RoutingKeys_UndefinedStatus_Throws()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => RoutingKeys.For((ShipmentStatus)99));
+    }
+
+    [Fact]
+    public void Event_SerializesToCamelCaseAndRoundTrips()
+    {
+        var evt = new ShipmentStatusChangedEvent(
+            Guid.NewGuid(),
+            ShipmentStatusChangedEvent.CurrentVersion,
+            "VN261204ABCDEF",
+            null,
+            ShipmentStatus.Created,
+            "Kho",
+            DateTimeOffset.UtcNow,
+            "Tran Thi B");
+
+        // Đây là đúng dạng thông điệp đi qua hàng đợi
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(evt, JsonDefaults.Options);
+        var json = Encoding.UTF8.GetString(bytes);
+
+        Assert.Contains("\"newStatus\":\"Created\"", json);
+        Assert.Contains("\"previousStatus\":null", json);
+
+        var back = JsonSerializer.Deserialize<ShipmentStatusChangedEvent>(bytes, JsonDefaults.Options);
+        Assert.Equal(evt, back);
     }
 }
