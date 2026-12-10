@@ -17,7 +17,8 @@ public sealed record ShipmentStatusChangedEvent(
 
 public static class EventNames
 {
-    public const string Exchange = "tracking.events";
+    public const string Exchange = "tracking.events";       
+    public const string NotificationQueue = "tracking.notifications";
 }
 
 public static class RoutingKeys
