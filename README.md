@@ -2,7 +2,7 @@
 
 Học phần Phát triển ứng dụng phân tán. Hệ thống quản lý và theo dõi hành trình bưu gửi qua nhiều điểm xử lý.
 
-> **Trạng thái: tuần 3.** REST API lưu dữ liệu bền vững bằng PostgreSQL (EF Core), Notification.Api đẩy thông báo bằng SignalR, hai máy khách Operator và Customer. RabbitMQ, Docker Compose được bổ sung ở các tuần sau.
+> **Trạng thái: tuần 5.** REST API lưu PostgreSQL (EF Core); Tracking.Api phát sự kiện qua RabbitMQ; Notification.Api tiêu thụ sự kiện và đẩy thông báo bằng SignalR; hai máy khách Operator và Customer. Pub/sub, Docker Compose, outbox được bổ sung ở các tuần sau.
 
 ## Kiến trúc hiện tại
 
@@ -10,7 +10,8 @@ Học phần Phát triển ứng dụng phân tán. Hệ thống quản lý và 
 flowchart LR
     Op["Operator.Client"] -- "REST" --> Api["Tracking.Api :5100"]
     Api -- "EF Core / TCP 5432" --> Db[("PostgreSQL<br/>tracking_db")]
-    Api -- "REST nội bộ (tạm thời)" --> Noti["Notification.Api :5200"]
+    Api -- "AMQP: ShipmentStatusChangedEvent" --> Mq{{"RabbitMQ<br/>hàng đợi tracking.notifications"}}
+    Mq -- "AMQP, ack thủ công" --> Noti["Notification.Api :5200"]
     Noti -- "SignalR, nhóm shipment:{mã}" --> Cus["Customer.Client"]
     Cus -- "REST: trạng thái, lịch sử" --> Api
 ```
@@ -83,6 +84,21 @@ Cấu hình địa chỉ bằng biến môi trường: `TRACKING_API_URL` (Opera
 ```powershell
 dotnet run --project src/Operator.Client -- http://localhost:5100
 ```
+
+Cần RabbitMQ (giao diện quản trị tại http://localhost:15672, tài khoản guest/guest):
+
+```powershell
+docker run --name tracking-rabbit -p 5672:5672 -p 15672:15672 -d rabbitmq:3-management
+```
+
+Địa chỉ RabbitMQ cấu hình bằng `RabbitMq:HostName` (biến môi trường `RabbitMq__HostName`, mặc định `localhost`).
+
+### Độ tin cậy của thông báo
+
+- Hàng đợi và thông điệp đều bền vững; Notification.Api xác nhận (ack) sau khi đã đẩy SignalR. Thông điệp hỏng bị loại bỏ, lỗi tạm thời được đưa lại hàng đợi.
+- RabbitMQ đảm bảo giao ít nhất một lần, nên có thể nhận trùng; Customer bỏ qua bản trùng theo `EventId`.
+- Notification.Api dừng: thông điệp xếp hàng và được xử lý bù khi bật lại.
+- RabbitMQ dừng: Tracking.Api vẫn lưu dữ liệu nhưng sự kiện phát lúc đó bị mất (sẽ khắc phục bằng outbox ở tuần 7).
 
 ## Chạy kiểm thử
 
