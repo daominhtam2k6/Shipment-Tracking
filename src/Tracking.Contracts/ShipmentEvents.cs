@@ -17,8 +17,14 @@ public sealed record ShipmentStatusChangedEvent(
 
 public static class EventNames
 {
-    public const string Exchange = "tracking.events";       
-    public const string NotificationQueue = "tracking.notifications";
+    public const string Exchange = "tracking.events";
+
+    // Mỗi bên nhận một hàng đợi riêng, cùng nối vào exchange
+    public const string NotificationQueue = "tracking.notification.shipment-events";
+    public const string AuditQueue = "tracking.audit.shipment-events";
+
+    // "shipment.*" khớp mọi khóa định tuyến dạng shipment.<trạng thái>
+    public const string AllStatusesPattern = "shipment.*";
 }
 
 public static class RoutingKeys
