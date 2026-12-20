@@ -4,6 +4,8 @@ using Tracking.Contracts;
 
 namespace Tracking.Api;
 
+// Phát sự kiện vào exchange chủ đề tracking.events. Ai quan tâm thì tự tạo hàng đợi và nối vào.
+// Kết nối chỉ tạo khi cần và dùng lâu dài; mỗi lần gửi dùng một kênh ngắn hạn.
 public sealed class RabbitMqEventPublisher : IEventPublisher, IAsyncDisposable
 {
     private readonly ConnectionFactory _factory;
@@ -15,9 +17,9 @@ public sealed class RabbitMqEventPublisher : IEventPublisher, IAsyncDisposable
         _factory = new ConnectionFactory
         {
             HostName = configuration["RabbitMq:HostName"] ?? "localhost",
-            AutomaticRecoveryEnabled = true,                       // mất kết nối thì tự nối lại
+            AutomaticRecoveryEnabled = true,
             NetworkRecoveryInterval = TimeSpan.FromSeconds(10),
-            RequestedConnectionTimeout = TimeSpan.FromSeconds(3)   // không để request chờ quá lâu khi RabbitMQ không tới được
+            RequestedConnectionTimeout = TimeSpan.FromSeconds(3)
         };
     }
 
@@ -25,14 +27,13 @@ public sealed class RabbitMqEventPublisher : IEventPublisher, IAsyncDisposable
     {
         var connection = await GetConnectionAsync(cancellationToken);
 
-        // Kênh không an toàn khi nhiều luồng dùng chung: mỗi lần gửi một kênh riêng
         await using var channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken);
 
-        // Khai báo hàng đợi (bền vững) trước khi gửi: exchange mặc định bỏ thông điệp im lặng nếu hàng đợi chưa tồn tại
-        await channel.QueueDeclareAsync(
-            queue: EventNames.NotificationQueue,
+        // Khai báo lặp lại là an toàn. Bên gửi chỉ cần exchange tồn tại
+        await channel.ExchangeDeclareAsync(
+            exchange: EventNames.Exchange,
+            type: ExchangeType.Topic,
             durable: true,
-            exclusive: false,
             autoDelete: false,
             arguments: null,
             cancellationToken: cancellationToken);
@@ -42,22 +43,20 @@ public sealed class RabbitMqEventPublisher : IEventPublisher, IAsyncDisposable
         var properties = new BasicProperties
         {
             ContentType = "application/json",
-            MessageId = evt.EventId.ToString(),   // EventId duy nhất: bên nhận dùng để phát hiện trùng
+            MessageId = evt.EventId.ToString(),   // bên nhận dùng để phát hiện trùng
             Type = "ShipmentStatusChanged",
-            Persistent = true                     // ghi thông điệp xuống đĩa
+            Persistent = true
         };
 
         await channel.BasicPublishAsync(
-            exchange: string.Empty,               // exchange mặc định: định tuyến thẳng tới hàng đợi cùng tên với routingKey
-            routingKey: EventNames.NotificationQueue,
+            exchange: EventNames.Exchange,
+            routingKey: RoutingKeys.For(evt.NewStatus),   // ví dụ shipment.in-transit
             mandatory: false,
             basicProperties: properties,
             body: body,
             cancellationToken: cancellationToken);
     }
 
-    // Chưa kết nối được thì _connection vẫn null, lần gửi sau sẽ thử lại.
-    // Đã có kết nối rồi thì giữ nguyên: nếu mất kết nối, cơ chế tự phục hồi lo việc nối lại.
     private async Task<IConnection> GetConnectionAsync(CancellationToken cancellationToken)
     {
         if (_connection is not null)

@@ -6,7 +6,7 @@ using Tracking.Contracts;
 
 namespace Notification.Api;
 
-// Lấy sự kiện từ hàng đợi RabbitMQ, đẩy sang Customer qua SignalR, rồi mới xác nhận (ack)
+// Một trong các bên đăng ký sự kiện: có hàng đợi riêng, đẩy kết quả sang Customer qua SignalR
 public sealed class ShipmentEventConsumer(
     IConfiguration configuration,
     IHubContext<ShipmentHub> hub,
@@ -17,7 +17,15 @@ public sealed class ShipmentEventConsumer(
         await using var connection = await ConnectWithRetryAsync(stoppingToken);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: stoppingToken);
 
-        // Cùng cấu hình hàng đợi với bên gửi (khai báo lặp là an toàn)
+        // Đăng ký: exchange + hàng đợi riêng + nối bằng mẫu shipment.*
+        await channel.ExchangeDeclareAsync(
+            exchange: EventNames.Exchange,
+            type: ExchangeType.Topic,
+            durable: true,
+            autoDelete: false,
+            arguments: null,
+            cancellationToken: stoppingToken);
+
         await channel.QueueDeclareAsync(
             queue: EventNames.NotificationQueue,
             durable: true,
@@ -26,7 +34,13 @@ public sealed class ShipmentEventConsumer(
             arguments: null,
             cancellationToken: stoppingToken);
 
-        // Mỗi lần giữ tối đa 10 thông điệp chưa xác nhận
+        await channel.QueueBindAsync(
+            queue: EventNames.NotificationQueue,
+            exchange: EventNames.Exchange,
+            routingKey: EventNames.AllStatusesPattern,
+            arguments: null,
+            cancellationToken: stoppingToken);
+
         await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 10, global: false, stoppingToken);
 
         var consumer = new AsyncEventingBasicConsumer(channel);
@@ -34,11 +48,12 @@ public sealed class ShipmentEventConsumer(
 
         await channel.BasicConsumeAsync(
             queue: EventNames.NotificationQueue,
-            autoAck: false,               // chỉ xóa khỏi hàng đợi khi mình gọi ack
+            autoAck: false,
             consumer: consumer,
             cancellationToken: stoppingToken);
 
-        logger.LogInformation("Đang lắng nghe hàng đợi {Queue}", EventNames.NotificationQueue);
+        logger.LogInformation("Đang lắng nghe hàng đợi {Queue} (nối {Pattern} vào {Exchange})",
+            EventNames.NotificationQueue, EventNames.AllStatusesPattern, EventNames.Exchange);
 
         try
         {
@@ -87,7 +102,6 @@ public sealed class ShipmentEventConsumer(
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            // Lỗi tạm thời: đưa lại hàng đợi. Chờ một chút để không lặp vòng quá nhanh
             logger.LogWarning(ex, "Chưa xử lý được {EventId}, đưa lại hàng đợi", evt.EventId);
             await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
             await channel.BasicNackAsync(args.DeliveryTag, multiple: false, requeue: true, cancellationToken);

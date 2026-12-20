@@ -2,16 +2,18 @@
 
 Học phần Phát triển ứng dụng phân tán. Hệ thống quản lý và theo dõi hành trình bưu gửi qua nhiều điểm xử lý.
 
-> **Trạng thái: tuần 5.** REST API lưu PostgreSQL (EF Core); Tracking.Api phát sự kiện qua RabbitMQ; Notification.Api tiêu thụ sự kiện và đẩy thông báo bằng SignalR; hai máy khách Operator và Customer. Pub/sub, Docker Compose, outbox được bổ sung ở các tuần sau.
+> **Trạng thái: tuần 6.** REST API lưu PostgreSQL (EF Core); Tracking.Api phát sự kiện vào exchange chủ đề RabbitMQ; Notification.Api đẩy thông báo bằng SignalR; Audit.Worker ghi nhật ký mọi sự kiện vào cơ sở dữ liệu riêng; hai máy khách Operator và Customer. Docker Compose, outbox được bổ sung ở các tuần sau.
 
 ## Kiến trúc hiện tại
 
 ```mermaid
 flowchart LR
     Op["Operator.Client"] -- "REST" --> Api["Tracking.Api :5100"]
-    Api -- "EF Core / TCP 5432" --> Db[("PostgreSQL<br/>tracking_db")]
-    Api -- "AMQP: ShipmentStatusChangedEvent" --> Mq{{"RabbitMQ<br/>hàng đợi tracking.notifications"}}
-    Mq -- "AMQP, ack thủ công" --> Noti["Notification.Api :5200"]
+    Api -- "EF Core" --> Db[("tracking_db")]
+    Api -- "AMQP: shipment.*" --> Ex{{"Exchange tracking.events<br/>(topic)"}}
+    Ex -- "hàng đợi notification" --> Noti["Notification.Api :5200"]
+    Ex -- "hàng đợi audit" --> Aud["Audit.Worker"]
+    Aud -- "EF Core" --> Adb[("audit_db")]
     Noti -- "SignalR, nhóm shipment:{mã}" --> Cus["Customer.Client"]
     Cus -- "REST: trạng thái, lịch sử" --> Api
 ```
@@ -23,6 +25,7 @@ flowchart LR
 | `src/Notification.Api` | Hub SignalR, đẩy thông báo đến đúng nhóm bưu gửi |
 | `src/Operator.Client` | Máy khách nhân viên: tạo bưu gửi, cập nhật trạng thái |
 | `src/Customer.Client` | Máy khách khách hàng: theo dõi bưu gửi, nhận thông báo thời gian thực |
+| `src/Audit.Worker` | Dịch vụ nền ghi nhật ký mọi sự kiện vào audit_db |
 | `tests/Tracking.Api.Tests` | Kiểm thử đơn vị (xUnit) |
 | `http/shipments.http` | Request mẫu (REST Client) |
 
@@ -99,6 +102,27 @@ docker run --name tracking-rabbit -p 5672:5672 -p 15672:15672 -d rabbitmq:3-mana
 - RabbitMQ đảm bảo giao ít nhất một lần, nên có thể nhận trùng; Customer bỏ qua bản trùng theo `EventId`.
 - Notification.Api dừng: thông điệp xếp hàng và được xử lý bù khi bật lại.
 - RabbitMQ dừng: Tracking.Api vẫn lưu dữ liệu nhưng sự kiện phát lúc đó bị mất (sẽ khắc phục bằng outbox ở tuần 7).
+
+## Phát hành và đăng ký (pub/sub)
+
+Tracking.Api chỉ gửi sự kiện vào exchange `tracking.events` kèm khóa định tuyến theo trạng thái mới (`shipment.created`, `shipment.in-transit`, `shipment.at-hub`, `shipment.delivered`, `shipment.failed`). Mỗi bên nhận tự tạo hàng đợi **riêng** và nối vào exchange bằng mẫu `shipment.*`:
+
+| Bên nhận | Hàng đợi | Việc làm |
+|---|---|---|
+| Notification.Api | `tracking.notification.shipment-events` | Đẩy thông báo cho Customer qua SignalR |
+| Audit.Worker | `tracking.audit.shipment-events` | Ghi mọi sự kiện vào `audit_db.audit_logs` |
+
+- Thêm bên nhận mới không cần sửa Tracking.Api.
+- Mỗi bên nhận độc lập về lỗi: một bên dừng thì sự kiện xếp hàng chờ nó, bên kia không bị ảnh hưởng.
+- Chống trùng: `EventId` là khóa chính của `audit_logs` (ghi trùng thì cơ sở dữ liệu từ chối, Audit vẫn ack); Customer bỏ qua `EventId` đã hiển thị.
+- Hàng đợi do bên nhận tạo khi khởi động; bên đăng ký sau không nhận lại được sự kiện cũ.
+- Audit.Worker dùng cơ sở dữ liệu `audit_db` riêng (tự tạo khi khởi động); chuỗi kết nối `ConnectionStrings:Audit` (xem `.env.example`).
+
+```powershell
+dotnet user-secrets init --project src/Audit.Worker
+dotnet user-secrets set "ConnectionStrings:Audit" "Host=localhost;Port=5432;Database=audit_db;Username=postgres;Password=dev" --project src/Audit.Worker
+dotnet run --project src/Audit.Worker
+```
 
 ## Chạy kiểm thử
 
