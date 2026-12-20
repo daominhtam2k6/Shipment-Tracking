@@ -292,4 +292,23 @@ public class EventContractTests
         var back = JsonSerializer.Deserialize<ShipmentStatusChangedEvent>(bytes, JsonDefaults.Options);
         Assert.Equal(evt, back);
     }
+    [Fact]
+    public void RoutingKeys_MatchAllStatusesPattern()
+    {
+        // Mẫu "shipment.*" chỉ khớp đúng một từ sau "shipment.", nên khóa không được chứa thêm dấu chấm
+        foreach (var status in Enum.GetValues<ShipmentStatus>())
+        {
+            var parts = RoutingKeys.For(status).Split('.');
+
+            Assert.Equal(2, parts.Length);
+            Assert.Equal("shipment", parts[0]);
+        }
+    }
+
+    [Fact]
+    public void SubscriberQueues_AreDistinct()
+    {
+        // Cùng đọc một hàng đợi thì các bên sẽ chia nhau thông điệp thay vì mỗi bên nhận một bản
+        Assert.NotEqual(EventNames.NotificationQueue, EventNames.AuditQueue);
+    }
 }
