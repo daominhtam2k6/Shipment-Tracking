@@ -48,6 +48,23 @@ Chỉ Tracking.Api truy cập PostgreSQL; các tiến trình khác lấy dữ li
 
 Cập nhật đồng thời dùng khóa lạc quan (cột hệ thống `xmin`), xem `docs/adr-002-optimistic-concurrency.md`. Lý do chọn REST xem `docs/adr-001-rest-vs-graphql.md`.
 
+## Chạy bằng Docker Compose
+
+```powershell
+Copy-Item .env.example .env   # rồi đặt POSTGRES_PASSWORD
+docker compose up -d --build
+docker compose ps
+```
+
+| Dịch vụ | Truy cập từ máy host |
+|---|---|
+| tracking-api | http://localhost:5100 |
+| notification-api | http://localhost:5200 |
+| rabbitmq (quản trị) | http://localhost:15672 (guest/guest) |
+| postgres, audit-worker | chỉ trong mạng nội bộ Docker |
+
+Hai máy khách chạy trên host: `dotnet run --project src/Operator.Client` và `dotnet run --project src/Customer.Client`.
+
 ### Chạy PostgreSQL và cấu hình
 
 ```powershell
