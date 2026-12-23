@@ -24,6 +24,9 @@ builder.Services.AddScoped<IShipmentRepository, EfShipmentRepository>();
 builder.Services.AddScoped<ShipmentService>();
 
 builder.Services.AddSingleton<IEventPublisher, RabbitMqEventPublisher>();
+// Test không có PostgreSQL thật nên không chạy tiến trình nền này
+if (!builder.Environment.IsEnvironment("Testing"))
+    builder.Services.AddHostedService<OutboxDispatcher>();
 
 var app = builder.Build();
 

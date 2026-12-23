@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Tracking.Contracts;
+using System.Text.Json;
 
 namespace Tracking.Api;
 
@@ -64,6 +65,9 @@ public sealed class EfShipmentRepository(ShipmentDb db) : IShipmentRepository
 
             db.Shipments.Add(shipment);
             db.Events.Add(firstEvent);
+            AddToOutbox(new ShipmentStatusChangedEvent(
+                    firstEvent.EventId, ShipmentStatusChangedEvent.CurrentVersion, code,
+                    null, ShipmentStatus.Created, location, now, shipment.ReceiverName));
 
             try
             {
@@ -115,6 +119,9 @@ public sealed class EfShipmentRepository(ShipmentDb db) : IShipmentRepository
             shipment.Status = request.Status;
             shipment.CurrentLocation = location;
             db.Events.Add(newEvent);
+            AddToOutbox(new ShipmentStatusChangedEvent(
+                    newEvent.EventId, ShipmentStatusChangedEvent.CurrentVersion, trackingCode,
+                    previousStatus, request.Status, location, newEvent.OccurredAt, receiverName));
 
             try
             {
@@ -144,6 +151,15 @@ public sealed class EfShipmentRepository(ShipmentDb db) : IShipmentRepository
         return events.Select(ToResponse).ToList();
     }
 
+// Chỉ thêm vào DbContext: SaveChangesAsync sẽ ghi cùng giao dịch với dữ liệu
+private void AddToOutbox(ShipmentStatusChangedEvent evt) =>
+    db.Outbox.Add(new OutboxMessage
+    {
+        Id = evt.EventId,
+        RoutingKey = RoutingKeys.For(evt.NewStatus),
+        Payload = JsonSerializer.Serialize(evt, JsonDefaults.Options),
+        CreatedAt = DateTimeOffset.UtcNow
+    });
     // Entity -> DTO: ranh giới giữa "dòng trong bảng" và "dữ liệu đi qua mạng"
     private static ShipmentResponse ToResponse(ShipmentEntity s) => new(
         s.TrackingCode, s.SenderName, s.SenderAddress, s.ReceiverName, s.ReceiverAddress,
