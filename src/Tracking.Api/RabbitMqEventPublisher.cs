@@ -27,7 +27,12 @@ public sealed class RabbitMqEventPublisher : IEventPublisher, IAsyncDisposable
     {
         var connection = await GetConnectionAsync(cancellationToken);
 
-        await using var channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken);
+        // Bật xác nhận: BasicPublishAsync chỉ hoàn tất khi broker đã nhận, nếu từ chối thì ném lỗi
+        await using var channel = await connection.CreateChannelAsync(
+            new CreateChannelOptions(
+                publisherConfirmationsEnabled: true,
+                publisherConfirmationTrackingEnabled: true),
+            cancellationToken);
 
         // Khai báo lặp lại là an toàn. Bên gửi chỉ cần exchange tồn tại
         await channel.ExchangeDeclareAsync(

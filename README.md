@@ -2,7 +2,7 @@
 
 Học phần Phát triển ứng dụng phân tán. Hệ thống quản lý và theo dõi hành trình bưu gửi qua nhiều điểm xử lý.
 
-> **Trạng thái: tuần 6.** REST API lưu PostgreSQL (EF Core); Tracking.Api phát sự kiện vào exchange chủ đề RabbitMQ; Notification.Api đẩy thông báo bằng SignalR; Audit.Worker ghi nhật ký mọi sự kiện vào cơ sở dữ liệu riêng; hai máy khách Operator và Customer. Docker Compose, outbox được bổ sung ở các tuần sau.
+> **Trạng thái: tuần 7.** Hệ thống chạy bằng docker compose, có outbox chống mất sự kiện.
 
 ## Kiến trúc hiện tại
 
@@ -47,6 +47,23 @@ Chỉ Tracking.Api truy cập PostgreSQL; các tiến trình khác lấy dữ li
 | `shipment_events` | Lịch sử sự kiện, khóa ngoại về `shipments`, chỉ mục `(TrackingCode, OccurredAt)` |
 
 Cập nhật đồng thời dùng khóa lạc quan (cột hệ thống `xmin`), xem `docs/adr-002-optimistic-concurrency.md`. Lý do chọn REST xem `docs/adr-001-rest-vs-graphql.md`.
+
+## Chạy bằng Docker Compose
+
+```powershell
+Copy-Item .env.example .env   # rồi đặt POSTGRES_PASSWORD
+docker compose up -d --build
+docker compose ps
+```
+
+| Dịch vụ | Truy cập từ máy host |
+|---|---|
+| tracking-api | http://localhost:5100 |
+| notification-api | http://localhost:5200 |
+| rabbitmq (quản trị) | http://localhost:15672 (guest/guest) |
+| postgres, audit-worker | chỉ trong mạng nội bộ Docker |
+
+Hai máy khách chạy trên host: `dotnet run --project src/Operator.Client` và `dotnet run --project src/Customer.Client`.
 
 ### Chạy PostgreSQL và cấu hình
 
@@ -101,7 +118,7 @@ docker run --name tracking-rabbit -p 5672:5672 -p 15672:15672 -d rabbitmq:3-mana
 - Hàng đợi và thông điệp đều bền vững; Notification.Api xác nhận (ack) sau khi đã đẩy SignalR. Thông điệp hỏng bị loại bỏ, lỗi tạm thời được đưa lại hàng đợi.
 - RabbitMQ đảm bảo giao ít nhất một lần, nên có thể nhận trùng; Customer bỏ qua bản trùng theo `EventId`.
 - Notification.Api dừng: thông điệp xếp hàng và được xử lý bù khi bật lại.
-- RabbitMQ dừng: Tracking.Api vẫn lưu dữ liệu nhưng sự kiện phát lúc đó bị mất (sẽ khắc phục bằng outbox ở tuần 7).
+- RabbitMQ dừng: sự kiện nằm trong bảng `outbox_messages` và được gửi bù khi RabbitMQ bật lại. Xem `docs/failure-drills.md`.
 
 ## Phát hành và đăng ký (pub/sub)
 

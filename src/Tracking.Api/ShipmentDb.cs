@@ -29,10 +29,21 @@ public sealed class ShipmentEventEntity
     public DateTimeOffset OccurredAt { get; set; }
 }
 
+// Thông điệp chờ gửi. 
+public sealed class OutboxMessage
+{
+    public Guid Id { get; set; }                  // trùng EventId
+    public string RoutingKey { get; set; } = "";
+    public string Payload { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? PublishedAt { get; set; } // PublishedAt rỗng nghĩa là chưa gửi được
+}
+
 public sealed class ShipmentDb(DbContextOptions<ShipmentDb> options) : DbContext(options)
 {
     public DbSet<ShipmentEntity> Shipments => Set<ShipmentEntity>();
     public DbSet<ShipmentEventEntity> Events => Set<ShipmentEventEntity>();
+    public DbSet<OutboxMessage> Outbox => Set<OutboxMessage>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -53,6 +64,13 @@ public sealed class ShipmentDb(DbContextOptions<ShipmentDb> options) : DbContext
             e.Property(x => x.TrackingCode).HasMaxLength(20);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
             e.HasIndex(x => new { x.TrackingCode, x.OccurredAt }); // lấy lịch sử theo thứ tự nhanh
+        });
+
+        b.Entity<OutboxMessage>(e =>
+        {
+            e.ToTable("outbox_messages");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.CreatedAt).HasFilter("\"PublishedAt\" IS NULL");
         });
     }
 }

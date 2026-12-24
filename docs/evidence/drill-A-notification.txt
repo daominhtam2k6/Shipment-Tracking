@@ -1,0 +1,26 @@
+﻿tracking-api-1      | info: Tracking.Api[0]
+tracking-api-1      |       HTTP GET /shipments/VN261224ZLW7N7 -> 200 in 2 ms
+tracking-api-1      | info: Tracking.Api[0]
+notification-api-1  | info: Microsoft.Hosting.Lifetime[14]
+rabbitmq-1          | 2026-12-24 00:57:09.218311+00:00 [info] <0.5025.0> accepting AMQP connection <0.5025.0> (172.18.0.4:45338 -> 172.18.0.2:5672)[0m
+postgres-1          | 2026-12-24 00:58:23.512 UTC [28] LOG:  checkpoint starting: time
+rabbitmq-1          | 2026-12-24 00:57:09.236156+00:00 [info] <0.5025.0> connection <0.5025.0> (172.18.0.4:45338 -> 172.18.0.2:5672): user 'guest' authenticated and granted access to vhost '/'[0m
+postgres-1          | 2026-12-24 00:58:24.566 UTC [28] LOG:  checkpoint complete: wrote 11 buffers (0.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=1.012 s, sync=0.021 s, total=1.055 s; sync files=11, longest=0.007 s, average=0.002 s; distance=12 kB, estimate=12 kB; lsn=0/1E06048, redo lsn=0/1E05FF8
+tracking-api-1      |       HTTP GET /shipments/VN261224ZLW7N7/history -> 200 in 2 ms
+tracking-api-1      | info: Tracking.Api[0]
+notification-api-1  |       Now listening on: http://[::]:8080
+tracking-api-1      |       HTTP GET /shipments/VN261224ZLW7N7 -> 200 in 1 ms
+tracking-api-1      | info: Tracking.Api[0]
+notification-api-1  | info: Microsoft.Hosting.Lifetime[0]
+notification-api-1  |       Application started. Press Ctrl+C to shut down.
+notification-api-1  | info: Microsoft.Hosting.Lifetime[0]
+notification-api-1  |       Hosting environment: Production
+notification-api-1  | info: Microsoft.Hosting.Lifetime[0]
+notification-api-1  |       Content root path: /app
+notification-api-1  | info: Notification.Api.ShipmentEventConsumer[0]
+notification-api-1  |       Đang lắng nghe hàng đợi tracking.notification.shipment-events (nối shipment.* vào tracking.events)
+tracking-api-1      |       HTTP GET /shipments/VN261224ZLW7N7/history -> 200 in 1 ms
+notification-api-1  | info: Notification.Api.ShipmentEventConsumer[0]
+notification-api-1  |       Đã đẩy 3fe36479-709f-493d-ad9d-b5df4d8211ad VN261224ZLW7N7 InTransit
+notification-api-1  | info: Notification.Api.ShipmentEventConsumer[0]
+notification-api-1  |       Đã đẩy d9bfa53b-e057-41b0-ba14-160c2da803c0 VN261224ZLW7N7 AtHub

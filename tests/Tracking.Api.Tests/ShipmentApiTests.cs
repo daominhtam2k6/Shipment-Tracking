@@ -11,28 +11,10 @@ using Tracking.Contracts;
 
 namespace Tracking.Api.Tests;
 
-// Bộ phát sự kiện giả: ghi lại mọi sự kiện được phát để test kiểm tra
-public sealed class FakeEventPublisher : IEventPublisher
-{
-    private readonly List<ShipmentStatusChangedEvent> _events = [];
-    private readonly object _lock = new();
-
-    public IReadOnlyList<ShipmentStatusChangedEvent> Events
-    {
-        get { lock (_lock) return _events.ToList(); }
-    }
-
-    public Task PublishAsync(ShipmentStatusChangedEvent evt, CancellationToken cancellationToken = default)
-    {
-        lock (_lock) _events.Add(evt);
-        return Task.CompletedTask;
-    }
-}
-
 // Khởi động Tracking.Api trong bộ nhớ, thay PostgreSQL và Notification.Api bằng bản giả
 public sealed class TrackingApiFactory : WebApplicationFactory<Program>
 {
-    public FakeEventPublisher Publisher { get; } = new();
+    public InMemoryShipmentRepository Repository { get; } = new();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -41,10 +23,7 @@ public sealed class TrackingApiFactory : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<IShipmentRepository>();
-            services.AddSingleton<IShipmentRepository, InMemoryShipmentRepository>();
-
-            services.RemoveAll<IEventPublisher>();
-            services.AddSingleton<IEventPublisher>(Publisher);
+            services.AddSingleton<IShipmentRepository>(Repository);
         });
     }
 }
@@ -71,7 +50,7 @@ public class ShipmentApiTests(TrackingApiFactory factory) : IClassFixture<Tracki
 
     // Factory dùng chung cho cả lớp test, nên chỉ lấy sự kiện của đúng bưu gửi đang kiểm tra
     private List<ShipmentStatusChangedEvent> PublishedFor(string code)
-        => factory.Publisher.Events.Where(e => e.TrackingCode == code).ToList();
+        => factory.Repository.RecordedEvents.Where(e => e.TrackingCode == code).ToList();
 
     [Fact]
     public async Task Health_Returns200()

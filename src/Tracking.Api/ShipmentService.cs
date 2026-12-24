@@ -21,15 +21,8 @@ public sealed record ServiceResult<T>(ResultKind Kind, T? Value, string? ErrorCo
             "Khong the chuyen sang trang thai nay tu trang thai hien tai.");
 }
 
-// Cách đưa sự kiện đi. Tuần 4: gọi HTTP sang Notification.Api. Tuần 5: thay bằng RabbitMQ.
-public interface IEventPublisher
-{
-    Task PublishAsync(ShipmentStatusChangedEvent evt, CancellationToken cancellationToken = default);
-}
-
 public sealed class ShipmentService(
     IShipmentRepository repository,
-    IEventPublisher publisher,
     ILogger<ShipmentService> logger)
 {
     public async Task<ServiceResult<ShipmentResponse>> CreateAsync(CreateShipmentRequest request)
@@ -44,17 +37,6 @@ public sealed class ShipmentService(
 
         var created = await repository.CreateAsync(request);
         logger.LogInformation("Created shipment {TrackingCode}", created.Shipment.TrackingCode);
-
-        var first = created.FirstEvent;
-        await PublishAsync(new ShipmentStatusChangedEvent(
-            first.EventId,
-            ShipmentStatusChangedEvent.CurrentVersion,
-            first.TrackingCode,
-            null,
-            first.Status,
-            first.Location,
-            first.OccurredAt,
-            created.Shipment.ReceiverName));
 
         return ServiceResult<ShipmentResponse>.Ok(created.Shipment);
     }
@@ -93,16 +75,6 @@ public sealed class ShipmentService(
                 logger.LogInformation("Updated {TrackingCode} {From}->{To}",
                     code, result.PreviousStatus, saved.Status);
 
-                await PublishAsync(new ShipmentStatusChangedEvent(
-                    saved.EventId,
-                    ShipmentStatusChangedEvent.CurrentVersion,
-                    saved.TrackingCode,
-                    result.PreviousStatus,
-                    saved.Status,
-                    saved.Location,
-                    saved.OccurredAt,
-                    result.ReceiverName ?? ""));
-
                 return ServiceResult<ShipmentEventResponse>.Ok(saved);
             }
 
@@ -128,19 +100,5 @@ public sealed class ShipmentService(
         return history is null
             ? ServiceResult<IReadOnlyList<ShipmentEventResponse>>.NotFound()
             : ServiceResult<IReadOnlyList<ShipmentEventResponse>>.Ok(history);
-    }
-
-    // Dữ liệu đã lưu xong: lỗi phát sự kiện chỉ ghi log, không làm hỏng yêu cầu (tuần 7 sẽ có outbox)
-    private async Task PublishAsync(ShipmentStatusChangedEvent evt)
-    {
-        try
-        {
-            await publisher.PublishAsync(evt);
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Failed to publish event {EventId} of {TrackingCode}",
-                evt.EventId, evt.TrackingCode);
-        }
     }
 }

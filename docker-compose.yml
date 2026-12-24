@@ -1,0 +1,74 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Thiếu POSTGRES_PASSWORD trong file .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -h localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    hostname: rabbitmq          
+    ports:
+      - "15672:15672"           
+    volumes:
+      - rabbitmqdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+    restart: unless-stopped
+
+  tracking-api:
+    build:
+      context: .
+      dockerfile: src/Tracking.Api/Dockerfile
+    ports:
+      - "5100:8080"
+    environment:
+      ConnectionStrings__Tracking: "Host=postgres;Port=5432;Database=tracking_db;Username=postgres;Password=${POSTGRES_PASSWORD}"
+      RabbitMq__HostName: rabbitmq
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  notification-api:
+    build:
+      context: .
+      dockerfile: src/Notification.Api/Dockerfile
+    ports:
+      - "5200:8080"
+    environment:
+      RabbitMq__HostName: rabbitmq
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  audit-worker:
+    build:
+      context: .
+      dockerfile: src/Audit.Worker/Dockerfile
+    environment:
+      ConnectionStrings__Audit: "Host=postgres;Port=5432;Database=audit_db;Username=postgres;Password=${POSTGRES_PASSWORD}"
+      RabbitMq__HostName: rabbitmq
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  rabbitmqdata:

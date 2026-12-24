@@ -5,6 +5,12 @@ namespace Tracking.Api.Tests;
 // Bản lưu trong bộ nhớ chỉ dùng cho test: chạy nhanh, không cần PostgreSQL
 public sealed class InMemoryShipmentRepository : IShipmentRepository
 {
+    private readonly List<ShipmentStatusChangedEvent> _recorded = [];
+
+    public IReadOnlyList<ShipmentStatusChangedEvent> RecordedEvents
+    {
+        get { lock (_lock) return _recorded.ToList(); }
+    }
     private sealed class Entry(ShipmentResponse shipment)
     {
         public ShipmentResponse Shipment { get; set; } = shipment;
@@ -52,6 +58,10 @@ public sealed class InMemoryShipmentRepository : IShipmentRepository
             entry.Events.Add(firstEvent);
             _items[trackingCode] = entry;
 
+            _recorded.Add(new ShipmentStatusChangedEvent(
+                firstEvent.EventId, ShipmentStatusChangedEvent.CurrentVersion, trackingCode,
+                null, ShipmentStatus.Created, location, now, shipment.ReceiverName));
+
             return Task.FromResult(new CreateShipmentResult(shipment, firstEvent));
         }
     }
@@ -94,6 +104,9 @@ public sealed class InMemoryShipmentRepository : IShipmentRepository
                 CurrentLocation = location
             };
 
+            _recorded.Add(new ShipmentStatusChangedEvent(
+                shipmentEvent.EventId, ShipmentStatusChangedEvent.CurrentVersion, trackingCode,
+                previousStatus, request.Status, location, shipmentEvent.OccurredAt, entry.Shipment.ReceiverName));
             return Task.FromResult(new AddEventResult(
                 AddEventOutcome.Success, shipmentEvent, previousStatus, entry.Shipment.ReceiverName));
         }
