@@ -1,0 +1,33 @@
+﻿audit-worker-1  | Cannot load library libgssapi_krb5.so.2 
+tracking-api-1  | info: Microsoft.Hosting.Lifetime[0]
+audit-worker-1  | Error: libgssapi_krb5.so.2: cannot open shared object file: No such file or directory
+audit-worker-1  | info: Microsoft.Hosting.Lifetime[0]
+audit-worker-1  |       Application started. Press Ctrl+C to shut down.
+tracking-api-1  |       Application is shutting down...
+audit-worker-1  | info: Microsoft.Hosting.Lifetime[0]
+audit-worker-1  |       Hosting environment: Production
+audit-worker-1  | info: Microsoft.Hosting.Lifetime[0]
+audit-worker-1  |       Content root path: /app
+audit-worker-1  | info: Audit.Worker.AuditConsumer[0]
+tracking-api-1  | Cannot load library libgssapi_krb5.so.2 
+tracking-api-1  | Error: libgssapi_krb5.so.2: cannot open shared object file: No such file or directory
+tracking-api-1  | info: Microsoft.Hosting.Lifetime[14]
+tracking-api-1  |       Now listening on: http://[::]:8080
+audit-worker-1  |       Audit đang lắng nghe hàng đợi tracking.audit.shipment-events (nối shipment.* vào tracking.events)
+rabbitmq-1      | 2026-12-24 01:38:15.742866+00:00 [info] <0.12421.0> accepting AMQP connection <0.12421.0> (172.18.0.5:57002 -> 172.18.0.2:5672)[0m
+audit-worker-1  | info: Audit.Worker.AuditConsumer[0]
+tracking-api-1  | info: Microsoft.Hosting.Lifetime[0]
+audit-worker-1  |       Đã ghi nhật ký 2718b34f-c584-4c02-80be-52b9ab875de6 VN261224ZLW7N7 InTransit
+tracking-api-1  |       Application started. Press Ctrl+C to shut down.
+tracking-api-1  | info: Microsoft.Hosting.Lifetime[0]
+tracking-api-1  |       Hosting environment: Production
+tracking-api-1  | info: Microsoft.Hosting.Lifetime[0]
+tracking-api-1  |       Content root path: /app
+tracking-api-1  | info: Tracking.Api[0]
+tracking-api-1  |       HTTP GET /shipments/VN261224ZLW7N7 -> 200 in 38 ms
+audit-worker-1  | info: Audit.Worker.AuditConsumer[0]
+audit-worker-1  |       Đã ghi nhật ký a4237520-5d6b-458e-b397-cc9903ad2c10 VN261224ZLW7N7 AtHub
+rabbitmq-1      | 2026-12-24 01:38:15.763097+00:00 [info] <0.12421.0> connection <0.12421.0> (172.18.0.5:57002 -> 172.18.0.2:5672): user 'guest' authenticated and granted access to vhost '/'[0m
+rabbitmq-1      | 2026-12-24 01:40:57.690496+00:00 [info] <0.2715.0> closing AMQP connection <0.2715.0> (172.18.0.6:39878 -> 172.18.0.2:5672, vhost: '/', user: 'guest')[0m
+postgres-1      | 2026-12-24 01:38:23.949 UTC [28] LOG:  checkpoint starting: time
+postgres-1      | 2026-12-24 01:38:24.286 UTC [28] LOG:  checkpoint complete: wrote 4 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.306 s, sync=0.014 s, total=0.337 s; sync files=4, longest=0.010 s, average=0.004 s; distance=3 kB, estimate=11 kB; lsn=0/1E09D78, redo lsn=0/1E09D40
